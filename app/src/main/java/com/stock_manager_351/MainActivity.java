@@ -8,6 +8,7 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -23,12 +24,16 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.HashMap;
+import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
 
-    // 🎯 [핵심] 다른 화면(ScanActivity)에서도 꺼내 쓸 수 있도록 전역 공용 창고로 선언!
+    // 🎯 ScanActivity에서 가져다 쓸 핵심 공유 데이터 창고
     public static HashMap<String, String> masterDataMap = new HashMap<>();
+    public static String pdaNum = "";
+    public static String storeCode = "00000"; // 기본값 (파일 읽을 때 자동 갱신됨)
 
+    private EditText etPdaNum;
     private TextView tvStatus;
     private Button btnLoadMaster;
     private static final int PICK_FILE_REQUEST_CODE = 100;
@@ -45,12 +50,19 @@ public class MainActivity extends AppCompatActivity {
             return insets;
         });
 
+        etPdaNum = findViewById(R.id.et_main_pda_num);
         tvStatus = findViewById(R.id.tv_status);
         btnLoadMaster = findViewById(R.id.btn_load_master);
 
         setupEnvironment();
 
         btnLoadMaster.setOnClickListener(v -> {
+            String pdaInput = etPdaNum.getText().toString().trim();
+            if (pdaInput.isEmpty()) {
+                Toast.makeText(this, "PDA 번호를 먼저 입력해 주세요!", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            pdaNum = pdaInput; // PDA 번호 기억
             openFilePicker();
         });
     }
@@ -66,12 +78,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
         }
-        createRootStockFolder();
-    }
-
-    private void createRootStockFolder() {
-        File rootDir = Environment.getExternalStorageDirectory();
-        File stockDir = new File(rootDir, "Stock_manager");
+        File stockDir = new File(Environment.getExternalStorageDirectory(), "Stock_manager");
         if (!stockDir.exists()) stockDir.mkdirs();
     }
 
@@ -85,10 +92,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_FILE_REQUEST_CODE && resultCode == RESULT_OK) {
-            if (data != null && data.getData() != null) {
-                readMasterFile(data.getData());
-            }
+        if (requestCode == PICK_FILE_REQUEST_CODE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            readMasterFile(data.getData());
         }
     }
 
@@ -98,13 +103,26 @@ public class MainActivity extends AppCompatActivity {
             BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, "EUC-KR"));
 
             masterDataMap.clear();
+            storeCode = "00000"; // 초기화
             String line;
             int count = 0;
 
             while ((line = reader.readLine()) != null) {
                 if (line.trim().isEmpty() || line.length() < 24) continue;
+
+                // [자동화] 첫 번째 정상 데이터 라인에서 앞 5자리를 잘라 점포코드로 인식합니다.
+                if (storeCode.equals("00000")) {
+                    try {
+                        String rawStore = line.substring(0, 5).replaceAll("[^0-9]", "");
+                        if (!rawStore.isEmpty()) {
+                            storeCode = String.format(Locale.getDefault(), "%05d", Integer.parseInt(rawStore));
+                        }
+                    } catch (Exception e) {
+                        Log.e("PDA_LOG", "점포코드 추출 에러");
+                    }
+                }
+
                 try {
-                    // 어제 검증 완료된 완벽한 칼질(Substring) 규격
                     String rawBarcode = line.substring(5, 18);
                     String rawPrice = line.substring(18, 24);
                     String rawName = line.substring(24);
@@ -115,17 +133,14 @@ public class MainActivity extends AppCompatActivity {
                     masterDataMap.put(cleanBarcode, formattedData);
                     count++;
                 } catch (Exception e) {
-                    Log.w("PDA_LOG", "파싱 에러: " + line);
+                    Log.w("PDA_LOG", "파싱 에러 줄 건너뜀");
                 }
             }
             reader.close();
             inputStream.close();
 
-            tvStatus.setText("준비 완료! (" + count + "개)");
-            tvStatus.setTextColor(android.graphics.Color.parseColor("#00E676"));
-
-            // 🎯 [핵심] 마스터 데이터를 다 읽었으면 스캔 화면(ScanActivity)으로 이동!
-            Toast.makeText(this, "스캔 화면으로 이동합니다.", Toast.LENGTH_SHORT).show();
+            // 다음 화면으로 안전하게 진입
+            Toast.makeText(this, "점포코드 [" + storeCode + "] 로드 완료. 스캔 시작!", Toast.LENGTH_LONG).show();
             Intent intent = new Intent(MainActivity.this, ScanActivity.class);
             startActivity(intent);
 
